@@ -1,0 +1,250 @@
+# RiegoAlerta. Arranque completo:  docker compose up --build --wait
+# Los valores ${VARIABLE:-lab} son de laboratorio. Para cambiarlos: copiar .env.example como .env
+name: riegoalerta
+
+# ---------- Bloques que se repiten ----------
+
+x-app: &app                        # servicios que necesitan la infraestructura
+  restart: unless-stopped
+  volumes: ["certs:/certs:ro"]
+  depends_on:
+    certs:    { condition: service_completed_successfully }
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+    keycloak: { condition: service_healthy }
+  healthcheck: &salud
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health/ready', timeout=2)"]
+    interval: 5s
+    timeout: 4s
+    retries: 20
+
+x-latido: &latido                  # procesos sin HTTP: su bucle actualiza el fichero «latido» en cada vuelta
+  test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('latido') > 30)"]
+  interval: 5s
+  timeout: 4s
+  retries: 20
+
+x-jwt: &jwt                        # verificar los tokens de Keycloak
+  JWT_EMISOR: http://localhost:8080/realms/riegoalerta
+  JWT_AUDIENCIA: riegoalerta-api
+  JWKS_URL: http://keycloak:8080/realms/riegoalerta/protocol/openid-connect/certs
+
+x-cola: &cola                      # publicar y consumir eventos firmados
+  RABBITMQ_URL: amqp://riego:${RABBITMQ_PASS:-lab}@rabbitmq/
+  FIRMA_EVENTOS: ${FIRMA_EVENTOS:-lab-eventos}
+
+services:
+
+  # ---------- Infraestructura ----------
+
+  certs:                           # crea la CA y los certificados la primera vez y termina
+    build: infra/certs
+    volumes: ["certs:/certs"]
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: riegoalerta
+      POSTGRES_PASSWORD: ${PG_PASS:-lab}
+      MONITORIZACION_PASS: ${MONITORIZACION_PASS:-lab}
+      ORDENES_PASS: ${ORDENES_PASS:-lab}
+      ALMACEN_PASS: ${ALMACEN_PASS:-lab}
+      AGENDA_PASS: ${AGENDA_PASS:-lab}
+    volumes:
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro    # un esquema y un usuario por servicio
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 40
+
+  rabbitmq:
+    image: rabbitmq:4.3-management
+    hostname: rabbitmq             # fijo: si cambia, no encuentra las colas guardadas
+    environment:
+      RABBITMQ_DEFAULT_USER: riego
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-lab}
+    ports: ["127.0.0.1:15672:15672"]
+    volumes: ["rabbitdata:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_PASS:-lab}
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      ORDENES_SECRETO: ${ORDENES_SECRETO:-lab}             # los usa el realm al importarse
+      SENSORES_SECRETO: ${SENSORES_SECRETO:-lab}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./infra/keycloak:/opt/keycloak/data/import:ro"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/localhost/9000"]
+      interval: 5s
+      timeout: 4s
+      retries: 40
+
+  # ---------- Entrada ----------
+
+  gateway:                         # único puerto abierto a los clientes
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/gateway } }
+    ports: ["8000:8000"]
+    environment:
+      <<: *jwt
+      TOKEN_URL: http://keycloak:8080/realms/riegoalerta/protocol/openid-connect/token
+      MONITORIZACION_URL: http://monitorizacion:8000
+      ORDENES_URL: http://ordenes:8000
+      ALMACEN_URL: https://almacen:8443
+      CATALOGO_URL: http://adaptador-catalogo:8000
+      TLS_CERT: /certs/gateway.pem
+      TLS_CLAVE: /certs/gateway.key
+      TLS_CA: /certs/ca.pem
+      MIGRADO_REPUESTOS: ${MIGRADO_REPUESTOS:-1}           # 0 devuelve la v1 de repuestos al legado
+
+  # ---------- Servicios de dominio ----------
+
+  monitorizacion:
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/monitorizacion } }
+    environment:
+      <<: [*jwt, *cola]
+      DATABASE_URL: postgresql://monitorizacion:${MONITORIZACION_PASS:-lab}@postgres/riegoalerta
+
+  ordenes:
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/ordenes } }
+    environment: &ordenes
+      <<: [*jwt, *cola]
+      DATABASE_URL: postgresql://ordenes:${ORDENES_PASS:-lab}@postgres/riegoalerta
+      MONITORIZACION_URL: http://monitorizacion:8000
+      ALMACEN_URL: https://almacen:8443
+      AGENDA_URL: http://agenda:8000
+      CATALOGO_URL: http://adaptador-catalogo:8000
+      TLS_CERT: /certs/ordenes.pem
+      TLS_CLAVE: /certs/ordenes.key
+      TLS_CA: /certs/ca.pem
+      TOKEN_URL: http://keycloak:8080/realms/riegoalerta/protocol/openid-connect/token
+      CLIENTE_ID: ordenes                                  # su propio token, para hablar con Agenda
+      CLIENTE_SECRETO: ${ORDENES_SECRETO:-lab}
+      SAGA_PAUSA_MS: ${SAGA_PAUSA_MS:-0}                   # pausa entre pasos, para la demostración E3
+
+  ordenes-worker:                  # saga, outbox y consumidor de alertas
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/ordenes } }
+    command: python -m app.worker
+    environment: *ordenes
+    healthcheck: *latido
+
+  almacen:                         # solo HTTPS con certificado de cliente (mTLS)
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/almacen } }
+    environment:
+      <<: *jwt
+      DATABASE_URL: postgresql://almacen:${ALMACEN_PASS:-lab}@postgres/riegoalerta
+      TLS_CERT: /certs/almacen.pem
+      TLS_CLAVE: /certs/almacen.key
+      TLS_CA: /certs/ca.pem
+    healthcheck:
+      <<: *salud
+      test: ["CMD", "python", "-c", "import ssl, urllib.request as u; u.urlopen('https://almacen:8443/health/ready', timeout=2, context=ssl.create_default_context(cafile='/certs/ca.pem'))"]
+
+  agenda:
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/agenda } }
+    environment:
+      <<: *jwt
+      DATABASE_URL: postgresql://agenda:${AGENDA_PASS:-lab}@postgres/riegoalerta
+
+  # ---------- Integración ----------
+
+  adaptador-catalogo:              # el único que conoce XML-RPC
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/adaptador-catalogo } }
+    environment:
+      <<: *jwt
+      LEGADO_URL: http://catalogo-legado:8000
+    networks: [default, legado]
+
+  notificador:                     # consume órdenes confirmadas y envía el webhook firmado
+    <<: *app
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: servicios/notificador } }
+    environment:
+      <<: *cola
+      WEBHOOK_URL: http://sistema-cooperativa:8000/avisos
+      FIRMA_WEBHOOK: ${FIRMA_WEBHOOK:-lab-webhook}
+    networks: [default, externa]
+    healthcheck: *latido
+
+  # ---------- Sistemas simulados ----------
+
+  catalogo-legado:                 # catálogo antiguo de repuestos, en XML-RPC
+    restart: unless-stopped
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: simulados/catalogo-legado } }
+    networks: [legado]
+    healthcheck:
+      <<: *salud
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8000), 2)"]
+
+  sistema-cooperativa:             # recibe y comprueba el webhook
+    restart: unless-stopped
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: simulados/sistema-cooperativa } }
+    environment:
+      FIRMA_WEBHOOK: ${FIRMA_WEBHOOK:-lab-webhook}
+    networks: [externa]
+    healthcheck: *salud
+
+  # ---------- Bajo demanda: no arrancan con «up» ----------
+
+  sensores:                        # docker compose run --rm -T sensores --bomba bomba-01 --averia
+    profiles: ["demo"]
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: simulados/sensores } }
+    entrypoint: ["python", "-m", "app.main"]
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      API_KEY: sensores-lab
+      CLIENTE_ID: sensores
+      CLIENTE_SECRETO: ${SENSORES_SECRETO:-lab}
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  pruebas:                         # docker compose run --rm -T pruebas
+    profiles: ["demo"]
+    build: { context: ., dockerfile: docker/python.Dockerfile, args: { RUTA: tests } }
+    command: python -m pytest tests
+    working_dir: /repo
+    environment:
+      <<: [*jwt, *cola]
+      GATEWAY_URL: http://gateway:8000
+      ALMACEN_URL: https://almacen:8443
+      WEBHOOK_URL: http://sistema-cooperativa:8000/avisos
+      FIRMA_WEBHOOK: ${FIRMA_WEBHOOK:-lab-webhook}
+    volumes: ["certs:/certs:ro", ".:/repo"]
+    networks: [default, legado, externa]                   # llega a todo sin abrir puertos
+    depends_on:
+      gateway:             { condition: service_healthy }
+      monitorizacion:      { condition: service_healthy }
+      ordenes:             { condition: service_healthy }
+      ordenes-worker:      { condition: service_healthy }
+      almacen:             { condition: service_healthy }
+      agenda:              { condition: service_healthy }
+      adaptador-catalogo:  { condition: service_healthy }
+      notificador:         { condition: service_healthy }
+      catalogo-legado:     { condition: service_healthy }
+      sistema-cooperativa: { condition: service_healthy }
+
+networks:
+  legado: {}                       # solo el adaptador llega al catálogo antiguo
+  externa: {}                      # solo el notificador llega al sistema de la cooperativa
+
+volumes:
+  certs: {}
+  pgdata: {}
+  rabbitdata: {}

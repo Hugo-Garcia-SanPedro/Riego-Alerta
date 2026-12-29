@@ -1,0 +1,42 @@
+# Secretos: nunca se suben
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.csr
+*.srl
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Pruebas y cobertura
+.pytest_cache/
+.hypothesis/
+.schemathesis/
+.coverage
+.coverage.*
+htmlcov/
+informes/
+
+# Ficheros que crean los servicios al ejecutarse fuera de Docker
+latido
+modo
+
+# Editor y sistema operativo
+.vscode/*
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Entregables pesados: van a Studium, no a Git
+*.mp4
+*.zip
