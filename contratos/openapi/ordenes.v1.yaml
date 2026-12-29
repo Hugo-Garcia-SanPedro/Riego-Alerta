@@ -1,0 +1,222 @@
+openapi: 3.1.0
+info:
+  title: Órdenes
+  version: 1.0.0
+  description: >
+    Coordina la revisión de una bomba: identifica la pieza, la reserva y asigna una cita.
+    El proceso es asíncrono: crear una orden devuelve 202 y su estado se consulta después.
+
+security:
+  - token: []
+
+paths:
+  /ordenes:
+    post:
+      operationId: crearOrden
+      summary: Solicita la revisión de una bomba con una alerta abierta
+      description: Requiere el rol `encargado`.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Repetir la petición con la misma clave devuelve la misma orden.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+          example: revision-1
+        - $ref: "#/components/parameters/Correlacion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NuevaOrden" }
+            example:
+              alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+              desde: "2027-01-08T09:00:00+01:00"
+              hasta: "2027-01-08T11:00:00+01:00"
+      responses:
+        "202":
+          description: Orden aceptada. El proceso sigue en segundo plano.
+          headers:
+            Location:
+              description: Dirección donde consultar la orden
+              schema: { type: string }
+              example: /ordenes/9bd44394-ffcf-4336-bf8a-0ecaa9e8d3f8
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Orden" }
+              example:
+                id: 9bd44394-ffcf-4336-bf8a-0ecaa9e8d3f8
+                alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+                estado: PENDIENTE
+                motivo: null
+                repuestoId: null
+                tecnicoId: null
+                desde: "2027-01-08T09:00:00+01:00"
+                hasta: "2027-01-08T11:00:00+01:00"
+                pendienteDeDeshacer: []
+        "400":
+          description: Falta la clave o los datos no son válidos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: DatosInvalidos, mensaje: "«desde» debe ser anterior a «hasta»" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/SinPermiso" }
+        "404":
+          description: No existe la alerta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: AlertaNoEncontrada, mensaje: No existe esa alerta }
+        "409":
+          description: La alerta ya tiene una orden sin cancelar
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: AlertaConOrden, mensaje: Esa alerta ya tiene una orden en marcha }
+        "422":
+          description: La clave ya se usó con otros datos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: ClaveReutilizada, mensaje: Esa Idempotency-Key ya se usó con otra petición }
+        "503":
+          description: Monitorización no responde y Órdenes no conoce la alerta
+          headers:
+            Retry-After:
+              description: Segundos que conviene esperar
+              schema: { type: integer, minimum: 1 }
+              example: 10
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: MonitorizacionNoDisponible, mensaje: No se puede comprobar la alerta }
+    get:
+      operationId: listarOrdenes
+      summary: Órdenes de una alerta, de la más antigua a la más reciente
+      description: Requiere el rol `encargado` o `consulta`.
+      parameters:
+        - name: alertaId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+          example: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+        - $ref: "#/components/parameters/Correlacion"
+      responses:
+        "200":
+          description: Lista de órdenes, vacía si no hay ninguna
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Orden" }
+              example: []
+        "400": { $ref: "#/components/responses/DatosInvalidos" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/SinPermiso" }
+
+  /ordenes/{ordenId}:
+    get:
+      operationId: consultarOrden
+      summary: Estado de una orden
+      description: Requiere el rol `encargado` o `consulta`.
+      parameters:
+        - name: ordenId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          example: 9bd44394-ffcf-4336-bf8a-0ecaa9e8d3f8
+        - $ref: "#/components/parameters/Correlacion"
+      responses:
+        "200":
+          description: La orden
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Orden" }
+              example:
+                id: 9bd44394-ffcf-4336-bf8a-0ecaa9e8d3f8
+                alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+                estado: CONFIRMADA
+                motivo: null
+                repuestoId: REP-0042
+                tecnicoId: tecnico-1
+                desde: "2027-01-08T09:00:00+01:00"
+                hasta: "2027-01-08T11:00:00+01:00"
+                pendienteDeDeshacer: []
+        "400": { $ref: "#/components/responses/DatosInvalidos" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/SinPermiso" }
+        "404":
+          description: No existe la orden
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: OrdenNoEncontrada, mensaje: No existe esa orden }
+
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  parameters:
+    Correlacion:
+      name: X-Correlation-Id
+      in: header
+      description: Identificador que recorre todos los servicios. Lo pone el gateway.
+      schema: { type: string }
+
+  responses:
+    DatosInvalidos:
+      description: Falta un dato o su formato no es válido
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: DatosInvalidos, mensaje: El identificador no es un UUID }
+    NoAutenticado:
+      description: Falta el token o no es válido
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: TokenInvalido, mensaje: El token ha caducado }
+    SinPermiso:
+      description: El rol no permite esta operación
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: PermisosInsuficientes, mensaje: Se necesita el rol encargado }
+
+  schemas:
+    NuevaOrden:
+      type: object
+      additionalProperties: false
+      required: [alertaId, desde, hasta]
+      properties:
+        alertaId: { type: string, format: uuid }
+        desde: { type: string, format: date-time, description: Inicio de la franja pedida }
+        hasta: { type: string, format: date-time, description: Fin de la franja pedida }
+
+    Orden:
+      type: object
+      required: [id, alertaId, estado, motivo, repuestoId, tecnicoId, desde, hasta, pendienteDeDeshacer]
+      properties:
+        id: { type: string, format: uuid }
+        alertaId: { type: string, format: uuid }
+        estado:
+          type: string
+          enum: [PENDIENTE, PIEZA_IDENTIFICADA, PIEZA_RESERVADA, CONFIRMADA, COMPENSANDO, CANCELADA]
+        motivo:
+          type: [string, "null"]
+          description: Por qué espera o se canceló, por ejemplo SIN_STOCK o SIN_HUECO
+        repuestoId: { type: [string, "null"], pattern: "^REP-[0-9]{4}$" }
+        tecnicoId: { type: [string, "null"] }
+        desde: { type: string, format: date-time }
+        hasta: { type: string, format: date-time }
+        pendienteDeDeshacer:
+          type: array
+          description: Pasos que faltan por deshacer mientras está en COMPENSANDO
+          items: { type: string, enum: [reserva, cita] }
+
+    Error:
+      type: object
+      required: [error, mensaje]
+      properties:
+        error: { type: string, description: Código fijo, para los programas }
+        mensaje: { type: string, description: Explicación, para las personas }
