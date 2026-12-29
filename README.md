@@ -1,7 +1,5 @@
 # RiegoAlerta
 
-[![CI](https://github.com/USUARIO/riegoalerta/actions/workflows/ci.yml/badge.svg)](https://github.com/USUARIO/riegoalerta/actions/workflows/ci.yml)
-
 Plataforma de servicios para mantener las bombas de riego de una cooperativa. Si una bomba supera su umbral de vibración en tres lecturas seguidas, el sistema abre una alerta. El encargado solicita entonces una revisión, y la plataforma reserva la pieza, asigna un técnico y avisa al sistema de la cooperativa.
 
 Práctica final de Arquitecturas Orientadas a Servicios, curso 2026/2027. Escuela Politécnica Superior de Zamora, Universidad de Salamanca.
@@ -58,7 +56,7 @@ No hace falta instalar Python: las pruebas también corren en un contenedor. Los
 ## Arranque
 
 ```bash
-git clone https://github.com/USUARIO/riegoalerta.git
+git clone https://github.com/Hugo-Garcia-SanPedro/riegoalerta.git
 cd riegoalerta
 docker compose up --build --wait
 ```
@@ -217,15 +215,13 @@ tests/        contrato, integración y extremo a extremo
 | Persona | Responsabilidad principal | Servicios |
 |---|---|---|
 | Hugo García San Pedro | Arquitectura e integración | Órdenes y Monitorización |
-| Omar Razzouki Rodríguez | Seguridad y gateway | Monitorización y Agenda |
-| Javier Román González | Dominio y evolución | Órdenes y Almacén |
-| Eloy Ruiz Campo | Calidad y operación | Almacén y Agenda |
+| X | Seguridad y gateway | Monitorización y Agenda |
+| X | Dominio y evolución | Órdenes y Almacén |
+| Javier Román González | Calidad y operación | Almacén y Agenda |
 
 ## Procedencia, licencias y uso de IA
 
 Varias piezas adaptan las prácticas 2 a 7 de la asignatura, que incluían código de partida del profesorado: citas (P2), catálogo XML-RPC (P3), reservas y saga (P4), evaluación de lecturas (P5), paso de v2 a v1 (P6) y seguridad (P7).
-
-Se ha usado Claude, de Anthropic, para proponer la estructura del repositorio y los borradores de `compose.yml`, de este README y de la saga de Órdenes. El equipo ha revisado, adaptado y probado ese material.
 
 | Software de terceros | Licencia |
 |---|---|
