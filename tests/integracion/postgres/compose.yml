@@ -1,0 +1,29 @@
+name: riegoalerta-aislamiento
+
+services:
+  postgres:
+    extends:
+      file: ../../../compose.yml
+      service: postgres
+    # Usamos una base vacía sin tocar los datos del proyecto.
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql/data
+
+  pruebas-postgres:
+    build:
+      context: ../../..
+      dockerfile: docker/python.Dockerfile
+      args:
+        RUTA: tests/integracion/postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: riegoalerta
+      MONITORIZACION_PASS: ${MONITORIZACION_PASS:-lab}
+      ORDENES_PASS: ${ORDENES_PASS:-lab}
+      ALMACEN_PASS: ${ALMACEN_PASS:-lab}
+      AGENDA_PASS: ${AGENDA_PASS:-lab}
+    command: python -m pytest -q -p no:cacheprovider aislamiento.py
