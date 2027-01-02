@@ -1,0 +1,220 @@
+openapi: 3.1.0
+info:
+  title: Monitorización
+  version: 1.0.0
+  description: >
+    Recibe lecturas de vibración y abre una alerta cuando una bomba supera su umbral
+    en tres lecturas seguidas. Una lectura igual o inferior al umbral termina el episodio.
+    Las lecturas se evalúan en el orden en que llegan.
+
+security:
+  - token: []
+
+paths:
+  /lecturas:
+    post:
+      operationId: registrarLectura
+      summary: Registra y evalúa una lectura
+      description: >
+        Requiere el rol `sensor`. La bomba y el instante de medida identifican la lectura:
+        reenviarla no la cuenta dos veces.
+      parameters:
+        - $ref: "#/components/parameters/Correlacion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NuevaLectura" }
+            example:
+              bombaId: bomba-01
+              vibracion: 8.4
+              medidaEn: "2027-01-07T10:00:20+01:00"
+      responses:
+        "201":
+          description: Lectura registrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lectura" }
+              examples:
+                sinAlerta:
+                  summary: Primera lectura alta, todavía sin alerta
+                  value:
+                    bombaId: bomba-01
+                    vibracion: 7.9
+                    medidaEn: "2027-01-07T10:00:00+01:00"
+                    superaUmbral: true
+                    alertaId: null
+                conAlerta:
+                  summary: Tercera lectura alta seguida, abre la alerta
+                  value:
+                    bombaId: bomba-01
+                    vibracion: 8.4
+                    medidaEn: "2027-01-07T10:00:20+01:00"
+                    superaUmbral: true
+                    alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+        "200":
+          description: La lectura ya estaba registrada. Se devuelve el mismo resultado.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lectura" }
+              example:
+                bombaId: bomba-01
+                vibracion: 8.4
+                medidaEn: "2027-01-07T10:00:20+01:00"
+                superaUmbral: true
+                alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+        "400": { $ref: "#/components/responses/DatosInvalidos" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/SinPermiso" }
+        "404":
+          description: No existe la bomba
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: BombaNoEncontrada, mensaje: No existe esa bomba }
+        "409":
+          description: Ya hay una lectura de ese instante con otra vibración
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: LecturaDistinta, mensaje: Ya hay otra lectura de esa bomba en ese instante }
+
+  /alertas:
+    get:
+      operationId: listarAlertas
+      summary: Alertas, de la más antigua a la más reciente
+      description: Requiere el rol `encargado` o `consulta`.
+      parameters:
+        - name: bombaId
+          in: query
+          description: Devuelve solo las alertas de esta bomba
+          schema: { $ref: "#/components/schemas/BombaId" }
+          example: bomba-01
+        - $ref: "#/components/parameters/Correlacion"
+      responses:
+        "200":
+          description: Lista de alertas, vacía si no hay ninguna
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Alerta" }
+              example:
+                - id: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+                  bombaId: bomba-01
+                  modelo: BR-200
+                  vibracion: 8.4
+                  umbral: 7.1
+                  detectadaEn: "2027-01-07T10:00:21+01:00"
+        "400": { $ref: "#/components/responses/DatosInvalidos" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/SinPermiso" }
+
+  /alertas/{alertaId}:
+    get:
+      operationId: consultarAlerta
+      summary: Datos de una alerta
+      description: Requiere el rol `encargado` o `consulta`. Órdenes la usa si aún no ha recibido el evento.
+      parameters:
+        - name: alertaId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          example: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+        - $ref: "#/components/parameters/Correlacion"
+      responses:
+        "200":
+          description: La alerta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Alerta" }
+              example:
+                id: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+                bombaId: bomba-01
+                modelo: BR-200
+                vibracion: 8.4
+                umbral: 7.1
+                detectadaEn: "2027-01-07T10:00:21+01:00"
+        "400": { $ref: "#/components/responses/DatosInvalidos" }
+        "401": { $ref: "#/components/responses/NoAutenticado" }
+        "403": { $ref: "#/components/responses/SinPermiso" }
+        "404":
+          description: No existe la alerta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: AlertaNoEncontrada, mensaje: No existe esa alerta }
+
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  parameters:
+    Correlacion:
+      name: X-Correlation-Id
+      in: header
+      description: Identificador que recorre todos los servicios. Lo pone el gateway.
+      schema: { type: string }
+
+  responses:
+    DatosInvalidos:
+      description: Falta un dato o su formato no es válido
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: DatosInvalidos, mensaje: La vibración no puede ser negativa }
+    NoAutenticado:
+      description: Falta el token o no es válido
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: TokenInvalido, mensaje: El token ha caducado }
+    SinPermiso:
+      description: El rol no permite esta operación
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: PermisosInsuficientes, mensaje: No tienes permiso para esta operación }
+
+  schemas:
+    BombaId: { type: string, pattern: "^bomba-[0-9]{2,}$" }
+
+    NuevaLectura:
+      type: object
+      additionalProperties: false
+      required: [bombaId, vibracion, medidaEn]
+      properties:
+        bombaId: { $ref: "#/components/schemas/BombaId" }
+        vibracion: { type: number, minimum: 0, description: Velocidad de vibración en mm/s }
+        medidaEn: { type: string, format: date-time, description: Instante en que midió el sensor }
+
+    Lectura:
+      type: object
+      required: [bombaId, vibracion, medidaEn, superaUmbral, alertaId]
+      properties:
+        bombaId: { $ref: "#/components/schemas/BombaId" }
+        vibracion: { type: number, minimum: 0 }
+        medidaEn: { type: string, format: date-time }
+        superaUmbral: { type: boolean, description: Solo si la vibración es mayor que el umbral }
+        alertaId:
+          type: [string, "null"]
+          format: uuid
+          description: Alerta del episodio. Es la misma en la tercera lectura y las siguientes.
+
+    Alerta:
+      type: object
+      required: [id, bombaId, modelo, vibracion, umbral, detectadaEn]
+      properties:
+        id: { type: string, format: uuid }
+        bombaId: { $ref: "#/components/schemas/BombaId" }
+        modelo: { type: string, description: Modelo de la bomba. Permite buscar su pieza en el catálogo. }
+        vibracion: { type: number, minimum: 0, description: Lectura que abrió la alerta }
+        umbral: { type: number, minimum: 0, description: Umbral de la bomba en ese momento }
+        detectadaEn: { type: string, format: date-time }
+
+    Error:
+      type: object
+      required: [error, mensaje]
+      properties:
+        error: { type: string, description: Código fijo, para los programas }
+        mensaje: { type: string, description: Explicación, para las personas }
