@@ -1,0 +1,153 @@
+asyncapi: 3.0.0
+info:
+  title: Eventos de RiegoAlerta
+  version: 1.0.0
+  description: >
+    Un mensaje puede llegar más de una vez. El consumidor descarta los repetidos por `eventoId`
+    e ignora los campos que no conoce. Añadir un campo opcional mantiene la v1; quitar o cambiar
+    uno exige una v2 con otra clave de enrutado.
+
+defaultContentType: application/json
+
+servers:
+  rabbitmq:
+    host: rabbitmq:5672
+    protocol: amqp
+    security:
+      - type: userPassword
+
+channels:
+  alertaDetectada:
+    address: alerta.detectada.v1
+    messages:
+      alertaDetectada: { $ref: "#/components/messages/AlertaDetectada" }
+    bindings:
+      amqp: &exchange
+        is: routingKey
+        exchange: { name: riego.eventos, type: topic, durable: true }
+
+  ordenConfirmada:
+    address: orden.confirmada.v1
+    messages:
+      ordenConfirmada: { $ref: "#/components/messages/OrdenConfirmada" }
+    bindings:
+      amqp: *exchange
+
+operations:
+  publicarAlertaDetectada:
+    action: send
+    channel: { $ref: "#/channels/alertaDetectada" }
+    summary: Publica Monitorización y consume Órdenes desde la cola `ordenes.alertas`
+    bindings:
+      amqp: { deliveryMode: 2 }    # persistente: sobrevive a un reinicio de RabbitMQ
+
+  publicarOrdenConfirmada:
+    action: send
+    channel: { $ref: "#/channels/ordenConfirmada" }
+    summary: Publica Órdenes y consume el notificador desde la cola `notificador.ordenes`
+    bindings:
+      amqp: { deliveryMode: 2 }
+
+components:
+  messages:
+    AlertaDetectada:
+      summary: Una bomba ha superado su umbral en tres lecturas seguidas
+      headers: { $ref: "#/components/schemas/Cabeceras" }
+      payload: { $ref: "#/components/schemas/AlertaDetectada" }
+      correlationId: &correlacion
+        description: El mismo valor que la cabecera HTTP X-Correlation-Id
+        location: $message.payload#/correlacionId
+      examples:
+        - name: terceraLecturaAlta
+          headers: &firma
+            x-firma: sha256=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+          payload:
+            eventoId: 5f0c1c52-6c0e-4a53-9a43-2f3a1f6a7c11
+            tipo: alerta.detectada
+            version: 1
+            ocurridoEn: "2027-01-07T10:00:21+01:00"
+            correlacionId: 3b9d2f60-8a57-4d0e-b1c9-7e5f4a2d6c80
+            datos:
+              alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+              bombaId: bomba-01
+              modelo: BR-200
+              vibracion: 8.4
+              umbral: 7.1
+
+    OrdenConfirmada:
+      summary: La revisión tiene pieza reservada y técnico asignado
+      headers: { $ref: "#/components/schemas/Cabeceras" }
+      payload: { $ref: "#/components/schemas/OrdenConfirmada" }
+      correlationId: *correlacion
+      examples:
+        - name: revisionConfirmada
+          headers: *firma
+          payload:
+            eventoId: c2b7a0de-41f3-4f0b-8f52-90d6f1f0b7e4
+            tipo: orden.confirmada
+            version: 1
+            ocurridoEn: "2027-01-07T10:05:03+01:00"
+            correlacionId: d41c7a0b-95e2-4c38-a6f7-1b0e8c3d5f92
+            datos:
+              ordenId: 9bd44394-ffcf-4336-bf8a-0ecaa9e8d3f8
+              alertaId: 98929863-3cd5-4e0b-a66e-3c2648b5a330
+              bombaId: bomba-01
+              repuestoId: REP-0042
+              tecnicoId: tecnico-1
+              desde: "2027-01-08T09:00:00+01:00"
+              hasta: "2027-01-08T11:00:00+01:00"
+
+  schemas:
+    Cabeceras:
+      type: object
+      required: [x-firma]
+      properties:
+        x-firma:
+          type: string
+          pattern: "^sha256=[0-9a-f]{64}$"
+          description: HMAC-SHA256 del cuerpo exacto del mensaje
+
+    Evento:
+      type: object
+      required: [eventoId, tipo, version, ocurridoEn, correlacionId, datos]
+      properties:
+        eventoId: { type: string, format: uuid, description: No cambia si se reenvía el mensaje }
+        tipo: { type: string }
+        version: { const: 1 }
+        ocurridoEn: { type: string, format: date-time }
+        correlacionId: { type: string, minLength: 1 }
+        datos: { type: object }
+
+    AlertaDetectada:
+      allOf:
+        - $ref: "#/components/schemas/Evento"
+        - type: object
+          properties:
+            tipo: { const: alerta.detectada }
+            datos:
+              type: object
+              required: [alertaId, bombaId, modelo, vibracion, umbral]
+              properties:
+                alertaId: { type: string, format: uuid }
+                bombaId: { type: string, pattern: "^bomba-[0-9]{2,}$" }
+                modelo: { type: string }
+                vibracion: { type: number, minimum: 0 }
+                umbral: { type: number, minimum: 0 }
+
+    OrdenConfirmada:
+      allOf:
+        - $ref: "#/components/schemas/Evento"
+        - type: object
+          properties:
+            tipo: { const: orden.confirmada }
+            datos:
+              type: object
+              required: [ordenId, alertaId, bombaId, repuestoId, tecnicoId, desde, hasta]
+              properties:
+                ordenId: { type: string, format: uuid }
+                alertaId: { type: string, format: uuid }
+                bombaId: { type: string, pattern: "^bomba-[0-9]{2,}$" }
+                repuestoId: { type: string, pattern: "^REP-[0-9]{4}$" }
+                tecnicoId: { type: string }
+                desde: { type: string, format: date-time }
+                hasta: { type: string, format: date-time }
