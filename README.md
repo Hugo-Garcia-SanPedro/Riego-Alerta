@@ -56,8 +56,8 @@ No hace falta instalar Python: las pruebas también corren en un contenedor. Los
 ## Arranque
 
 ```bash
-git clone https://github.com/Hugo-Garcia-SanPedro/riegoalerta.git
-cd riegoalerta
+git clone https://github.com/Hugo-Garcia-SanPedro/Riego-Alerta.git
+cd Riego-Alerta
 docker compose up --build --wait
 ```
 
@@ -215,8 +215,8 @@ tests/        contrato, integración y extremo a extremo
 | Persona | Responsabilidad principal | Servicios |
 |---|---|---|
 | Hugo García San Pedro | Arquitectura e integración | Órdenes y Monitorización |
-| X | Seguridad y gateway | Monitorización y Agenda |
-| X | Dominio y evolución | Órdenes y Almacén |
+| Eloy Ruiz Campo | Seguridad y gateway | Monitorización y Agenda |
+| Omar Razzouki Rodríguez | Dominio y evolución | Órdenes y Almacén |
 | Javier Román González | Calidad y operación | Almacén y Agenda |
 
 ## Procedencia, licencias y uso de IA
