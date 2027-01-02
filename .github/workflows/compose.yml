@@ -1,0 +1,45 @@
+name: Comprobaciones de Docker Compose
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    name: Imagen de pruebas y arranque de la infraestructura
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validar la configuración
+        run: docker compose --profile demo config --quiet
+
+      - name: Construir la imagen de pruebas
+        run: docker compose build pruebas
+
+      # Comprobamos la configuración sin arrancar los servicios de negocio.
+      - name: Ejecutar las pruebas de Compose
+        run: >-
+          docker compose run --rm -T --no-deps pruebas
+          python -m pytest -q -p no:cacheprovider tests/operacion/test_compose.py
+
+      - name: Esperar a que PostgreSQL y RabbitMQ estén listos
+        run: docker compose up --wait --wait-timeout 180 postgres rabbitmq
+
+      - name: Mostrar el estado si falla el arranque
+        if: failure()
+        run: docker compose ps --all
+
+      - name: Detener los contenedores
+        if: always()
+        run: docker compose --profile demo down
